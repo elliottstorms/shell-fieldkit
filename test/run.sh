@@ -157,6 +157,15 @@ printf 'aws_key = AKIA%s\n' "0123456789ABCDEF" > "$TMP/tree/nested/leak.txt"
 tripwire_scan "$TMP/tree" >/dev/null 2>&1; check "fires on a planted credential" "$?" "2"
 rm -f "$TMP/tree/nested/leak.txt"
 
+# A secret in a file grep would call binary (it carries a NUL byte) must still
+# fire. Skipping binaries (grep -I) turns such a file into a silent pass, which
+# defeats a fail-closed scan: a key can sit in a cache, a compiled blob, or an
+# image's metadata. The credential shape is split across printf args so this
+# source file does not itself carry a contiguous one.
+printf 'cache\000 aws_key = AKIA%s\n' "0123456789ABCDEF" > "$TMP/tree/nested/blob.bin"
+tripwire_scan "$TMP/tree" >/dev/null 2>&1; check "fires on a secret in a binary file" "$?" "2"
+rm -f "$TMP/tree/nested/blob.bin"
+
 echo 'internal.example.com' > "$TMP/tree/extra.txt"
 tripwire_scan "$TMP/tree" 'internal\.example\.com' >/dev/null 2>&1
 check "fires on a caller-supplied pattern" "$?" "2"
@@ -171,6 +180,14 @@ echo 'Example Author <internal>' > "$TMP/tree/BAD"
 tripwire_allow_line "$TMP/tree" "Example Author" 'secret|internal' >/dev/null 2>&1
 check "rejects a byline line carrying denied content" "$?" "2"
 rm -f "$TMP/tree/BAD"
+
+# And the same must hold in a file grep would call binary: a NUL byte must not
+# turn the content re-check into a silent pass, or the exception becomes the hole
+# it was written to avoid.
+printf 'Example Author <internal>\000x\n' > "$TMP/tree/BADBLOB.bin"
+tripwire_allow_line "$TMP/tree" "Example Author" 'secret|internal' >/dev/null 2>&1
+check "rejects a denied byline line in a binary file" "$?" "2"
+rm -f "$TMP/tree/BADBLOB.bin"
 
 echo "== preflight =="
 PREFLIGHT_FAILURES=0
