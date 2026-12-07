@@ -7,7 +7,7 @@
 # refuses to publish on any hit is the cheap insurance, and it has to be
 # fail-closed. An advisory warning in a log nobody reads is not a control.
 #
-# Two design choices worth stating, because both are load-bearing:
+# Three design choices worth stating, because all three are load-bearing:
 #
 #   1. It scans the FINISHED tree, not the source. Sanitizing is a transform and
 #      transforms have bugs; the only thing worth checking is the artifact that
@@ -15,6 +15,14 @@
 #   2. It uses no word boundaries. `grep -E` with \b is not portable between GNU
 #      and BSD, and a scanner that silently matches nothing on the maintainer's
 #      laptop is worse than no scanner.
+#   3. It scans binary files as text (`grep -a`), never skipping them. A secret
+#      does not care what grep thinks a file is: a key can sit in a file with a
+#      stray NUL byte (a cache, a compiled blob), in an image's or font's
+#      metadata, or in a UTF-16 plist, and grep's default `-I` would make every
+#      such file a silent pass. Fail-closed means a file whose bytes match a
+#      credential shape fires, whatever its type; a binary scanned as text can
+#      only over-report, never miss, and over-reporting is the safe direction
+#      for a control whose whole job is to refuse on any hit.
 #
 # Usage:
 #   . lib/tripwire.sh
@@ -38,7 +46,7 @@ tripwire_scan() {
   _tw_pat="$TRIPWIRE_PATTERNS"
   [ -n "$_tw_extra" ] && _tw_pat="$_tw_pat|$_tw_extra"
 
-  _tw_hits="$(grep -rInE "$_tw_pat" "$_tw_tree" --exclude-dir=.git 2>/dev/null || true)"
+  _tw_hits="$(grep -rnaE "$_tw_pat" "$_tw_tree" --exclude-dir=.git 2>/dev/null || true)"
 
   if [ -n "$_tw_hits" ]; then
     echo "TRIPWIRE FIRED - not publishing. Findings:" >&2
@@ -60,8 +68,8 @@ tripwire_scan() {
 # username pattern. That false positive is not hypothetical.
 tripwire_allow_line() {
   _tw_tree="${1:?}"; _tw_literal="${2:?}"; _tw_others="${3:?}"
-  _tw_mix="$(cd "$_tw_tree" && grep -rInF "$_tw_literal" . --exclude-dir=.git 2>/dev/null \
-    | grep -iE "$_tw_others" || true)"
+  _tw_mix="$(cd "$_tw_tree" && grep -rnaF "$_tw_literal" . --exclude-dir=.git 2>/dev/null \
+    | grep -aiE "$_tw_others" || true)"
   if [ -n "$_tw_mix" ]; then
     echo "TRIPWIRE FIRED - allowed literal shares a line with denied content:" >&2
     echo "$_tw_mix" | head -10 >&2
